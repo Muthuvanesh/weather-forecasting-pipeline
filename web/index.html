@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#10243e">
+        <title>Weather Forecasting Pipeline</title>
+        <link rel="stylesheet" href="./styles.css">
+        <script type="module" src="./app.js"></script>
+    </head>
+    <body>
+        <div class="app-shell">
+            <aside class="sidebar">
+                <a class="brand" href="#" aria-label="Weather intelligence home">
+                    <span class="brand-mark">WX</span>
+                    <span>
+                        <strong>Weather intelligence</strong>
+                        <small>Forecast pipeline</small>
+                    </span>
+                </a>
+
+                <section class="control-section" aria-labelledby="source-heading">
+                    <h2 id="source-heading">Forecast source</h2>
+                    <div class="source-options">
+                        <label class="source-option">
+                            <input type="radio" name="source" value="live" checked>
+                            <span>Live Open-Meteo API</span>
+                        </label>
+                        <label class="source-option">
+                            <input type="radio" name="source" value="saved">
+                            <span>CSV / saved data</span>
+                        </label>
+                    </div>
+                </section>
+
+                <section class="control-section" aria-labelledby="horizon-heading">
+                    <div class="control-heading">
+                        <h2 id="horizon-heading">Forecast horizon</h2>
+                        <output id="horizon-output" for="horizon">24 hours</output>
+                    </div>
+                    <input id="horizon" type="range" min="12" max="72" step="12" value="24">
+                    <div class="range-scale" aria-hidden="true">
+                        <span>12h</span><span>36h</span><span>72h</span>
+                    </div>
+                </section>
+
+                <section id="live-controls" class="control-section" aria-labelledby="location-heading">
+                    <h2 id="location-heading">Forecast location</h2>
+                    <label class="field-label" for="location-search">Search by place name</label>
+                    <div class="location-search">
+                        <input id="location-search" class="text-input" type="search" placeholder="City or town, e.g. Chennai" value="Berlin" autocomplete="off">
+                        <button id="location-search-button" class="button button-secondary" type="button">Search</button>
+                    </div>
+                    <ul id="location-results" class="location-results" aria-label="Location search results" hidden></ul>
+                    <p class="help-text">Choose a search result to load its forecast, or enter coordinates below.</p>
+                    <label class="field-label" for="latitude">Latitude</label>
+                    <input id="latitude" class="text-input" type="number" min="-90" max="90" step="0.0001" value="52.512604">
+                    <label class="field-label" for="longitude">Longitude</label>
+                    <input id="longitude" class="text-input" type="number" min="-180" max="180" step="0.0001" value="13.419517">
+                    <button id="refresh-button" class="button button-primary" type="button">
+                        Refresh live forecast
+                    </button>
+                    <p class="help-text">Hourly temperatures from Open-Meteo. Cached for 15 minutes; refresh to request new data.</p>
+                </section>
+
+                <section id="csv-controls" class="control-section" aria-labelledby="csv-heading" hidden>
+                    <h2 id="csv-heading">CSV data pipeline</h2>
+                    <label class="field-label" for="csv-file">Upload Open-Meteo CSV</label>
+                    <input id="csv-file" class="file-input" type="file" accept=".csv,text/csv">
+                    <p class="help-text">CSV needs a time column and a temperature_2m or temperature_c column.</p>
+                    <button id="run-csv-button" class="button button-primary" type="button">
+                        Process uploaded CSV
+                    </button>
+                    <button id="sample-button" class="button button-secondary" type="button">
+                        Load bundled sample
+                    </button>
+                    <button id="saved-button" class="text-button" type="button">
+                        Use latest saved data
+                    </button>
+                </section>
+
+                <div class="sidebar-footer">
+                    <span class="status-dot" aria-hidden="true"></span>
+                    <span id="connection-status">Starting JavaScript dashboard…</span>
+                </div>
+            </aside>
+
+            <main class="main-content">
+                <header class="hero">
+                    <div class="hero-copy">
+                        <p class="eyebrow">Weather intelligence · Operations</p>
+                        <h1>Forecast overview</h1>
+                        <p>Explore recent hourly temperatures, inspect forecast extremes, and review the data behind each run.</p>
+                    </div>
+                    <div class="hero-badge">
+                        <span class="hero-badge-icon" aria-hidden="true">↗</span>
+                        <span><strong>Hourly outlook</strong><small>12–72 hour horizon</small></span>
+                    </div>
+                </header>
+
+                <div id="notice" class="notice" role="status" hidden></div>
+                <div id="error-notice" class="notice notice-error" role="alert" hidden></div>
+
+                <section class="run-strip" aria-label="Latest pipeline run">
+                    <div class="run-item">
+                        <span class="run-label">Location</span>
+                        <strong id="run-location">—</strong>
+                    </div>
+                    <div class="run-item">
+                        <span class="run-label">Observations</span>
+                        <strong id="run-count">—</strong>
+                    </div>
+                    <div class="run-item">
+                        <span class="run-label">Last observation · local</span>
+                        <strong id="run-last-time">—</strong>
+                    </div>
+                    <div class="run-item">
+                        <span class="run-label">Run ID</span>
+                        <strong id="run-id">—</strong>
+                    </div>
+                </section>
+
+                <section id="top-metrics" class="metric-grid" aria-label="Forecast summary">
+                    <article class="metric-card"><span>Latest hourly temperature</span><strong id="metric-latest">—</strong><small>Most recent available reading</small></article>
+                    <article class="metric-card"><span>Forecast average</span><strong id="metric-average">—</strong><small>Across selected horizon</small></article>
+                    <article class="metric-card"><span>Forecast low / high</span><strong id="metric-range">—</strong><small>Expected temperature range</small></article>
+                    <article class="metric-card"><span>Model backtest MAE</span><strong id="metric-mae">—</strong><small>Last 24-hour holdout</small></article>
+                </section>
+
+                <nav class="tabs" role="tablist" aria-label="Forecast views">
+                    <button class="tab-button is-active" id="tab-live" type="button" role="tab" aria-selected="true" aria-controls="panel-live">Live API forecast</button>
+                    <button class="tab-button" id="tab-model" type="button" role="tab" aria-selected="false" aria-controls="panel-model">Model forecast</button>
+                    <button class="tab-button" id="tab-quality" type="button" role="tab" aria-selected="false" aria-controls="panel-quality">Data quality</button>
+                    <button class="tab-button" id="tab-history" type="button" role="tab" aria-selected="false" aria-controls="panel-history">Pipeline history</button>
+                </nav>
+
+                <section class="tab-panel" id="panel-live" role="tabpanel" aria-labelledby="tab-live">
+                    <div class="panel-heading">
+                        <div>
+                            <p class="eyebrow">Open-Meteo · live source</p>
+                            <h2 id="live-title">Live forecast</h2>
+                        </div>
+                        <a id="live-attribution" class="attribution" href="https://open-meteo.com/" target="_blank" rel="noreferrer">Weather data by Open-Meteo ↗</a>
+                    </div>
+                    <div id="live-chart" class="chart-card" aria-label="Live temperature chart"></div>
+                    <div id="live-insights" class="insight-grid"></div>
+                    <section class="daily-summary" aria-label="Daily live forecast temperatures">
+                        <div class="daily-summary-heading">
+                            <h3>Day-by-day temperature</h3>
+                            <p>Forecast-hour low, average, and high grouped by your local date.</p>
+                        </div>
+                        <div id="live-daily-table" class="table-wrap"></div>
+                    </section>
+                    <p id="live-caption" class="chart-caption"></p>
+                    <details class="details-panel">
+                        <summary>View hourly live forecast values</summary>
+                        <div id="live-table" class="table-wrap"></div>
+                    </details>
+                    <button id="download-live" class="button button-secondary download-button" type="button">Download live forecast CSV</button>
+                </section>
+
+                <section class="tab-panel" id="panel-model" role="tabpanel" aria-labelledby="tab-model" hidden>
+                    <div class="panel-heading">
+                        <div>
+                            <p class="eyebrow">Trend + hourly seasonality</p>
+                            <h2 id="model-title">Model forecast</h2>
+                        </div>
+                        <span class="model-badge">Local statistical baseline</span>
+                    </div>
+                    <div id="model-chart" class="chart-card" aria-label="Model temperature chart"></div>
+                    <div id="model-insights" class="insight-grid"></div>
+                    <section class="daily-summary" aria-label="Daily model forecast temperatures">
+                        <div class="daily-summary-heading">
+                            <h3>Day-by-day temperature</h3>
+                            <p>Forecast-hour low, average, and high grouped by your local date.</p>
+                        </div>
+                        <div id="model-daily-table" class="table-wrap"></div>
+                    </section>
+                    <p id="model-caption" class="chart-caption"></p>
+                    <div id="backtest-caption" class="backtest-caption"></div>
+                    <details class="details-panel">
+                        <summary>View hourly model forecast values</summary>
+                        <div id="model-table" class="table-wrap"></div>
+                    </details>
+                    <button id="download-model" class="button button-secondary download-button" type="button">Download model forecast CSV</button>
+                </section>
+
+                <section class="tab-panel" id="panel-quality" role="tabpanel" aria-labelledby="tab-quality" hidden>
+                    <div class="panel-heading"><div><p class="eyebrow">Validation report</p><h2>Data quality summary</h2></div></div>
+                    <div id="quality-metrics" class="quality-grid"></div>
+                    <p id="quality-gaps" class="chart-caption"></p>
+                    <div id="quality-table" class="table-wrap"></div>
+                </section>
+
+                <section class="tab-panel" id="panel-history" role="tabpanel" aria-labelledby="tab-history" hidden>
+                    <div class="panel-heading"><div><p class="eyebrow">Saved locally in this browser</p><h2>Recent pipeline runs</h2></div></div>
+                    <div id="history-table" class="table-wrap"></div>
+                </section>
+
+                <footer class="page-footer">
+                    <span>Times are shown in your browser’s local timezone. Saved in this browser using IndexedDB.</span>
+                    <span>Temperature values in °C</span>
+                </footer>
+            </main>
+        </div>
+        <div id="chart-tooltip" class="chart-tooltip" role="tooltip" hidden></div>
+    </body>
+</html>
