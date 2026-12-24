@@ -1,0 +1,30 @@
+{
+    "name": "Weather Intelligence Forecast Pipeline",
+    "short_name": "Weather WX",
+    "description": "Hourly weather forecasts with Open-Meteo data, local statistical modeling, weather alerts, and offline caching.",
+    "start_url": "./",
+    "scope": "./",
+    "display": "standalone",
+    "background_color": "#f4f7fb",
+    "theme_color": "#10243e",
+    "icons": [
+        {
+            "src": "./icons/icon-192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "any maskable"
+        },
+        {
+            "src": "./icons/icon-512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "any maskable"
+        },
+        {
+            "src": "./icons/icon.svg",
+            "sizes": "any",
+            "type": "image/svg+xml",
+            "purpose": "any"
+        }
+    ]
+}

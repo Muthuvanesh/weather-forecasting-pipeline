@@ -200,11 +200,51 @@ export function parseOpenMeteoResponse(payload, horizonHours, now = Date.now()) 
         throw new Error("Open-Meteo returned incomplete hourly forecast data.");
     }
 
+    const hourly = payload.hourly;
+    const humidity = optionalHourlyValues(
+        hourly,
+        "relative_humidity_2m",
+        times.length,
+        (value) => value >= 0 && value <= 100,
+    );
+    const precipitationProbability = optionalHourlyValues(
+        hourly,
+        "precipitation_probability",
+        times.length,
+        (value) => value >= 0 && value <= 100,
+    );
+    const windSpeed = optionalHourlyValues(
+        hourly,
+        "wind_speed_10m",
+        times.length,
+        (value) => value >= 0,
+    );
+    const weatherCode = optionalHourlyValues(
+        hourly,
+        "weather_code",
+        times.length,
+        (value) => Number.isInteger(value) && value >= 0,
+    );
     const values = times
-        .map((time, index) => ({
-            timestamp: parseTimestamp(time),
-            temperatureC: Number(temperatures[index]),
-        }))
+        .map((time, index) => {
+            const value = {
+                timestamp: parseTimestamp(time),
+                temperatureC: Number(temperatures[index]),
+            };
+            if (humidity) {
+                value.relativeHumidity = humidity[index];
+            }
+            if (precipitationProbability) {
+                value.precipitationProbability = precipitationProbability[index];
+            }
+            if (windSpeed) {
+                value.windSpeedKmh = windSpeed[index];
+            }
+            if (weatherCode) {
+                value.weatherCode = weatherCode[index];
+            }
+            return value;
+        })
         .filter(
             (item) =>
                 Number.isFinite(item.timestamp) &&
@@ -252,6 +292,23 @@ export function parseOpenMeteoResponse(payload, horizonHours, now = Date.now()) 
         },
         fetchedAt: new Date(now).toISOString(),
     };
+}
+
+function optionalHourlyValues(hourly, fieldName, expectedLength, isValid) {
+    const values = hourly[fieldName];
+    if (values === undefined) {
+        return null;
+    }
+    if (!Array.isArray(values) || values.length !== expectedLength) {
+        throw new Error(`Open-Meteo returned incomplete ${fieldName} data.`);
+    }
+    return values.map((value) => {
+        if (value === null || value === undefined || value === "") {
+            return null;
+        }
+        const number = Number(value);
+        return Number.isFinite(number) && isValid(number) ? number : null;
+    });
 }
 
 export function forecastTemperature(observations, horizonHours) {
@@ -346,4 +403,367 @@ export function locationFromMetadata(metadata) {
         return metadata.timezone || "Unknown location";
     }
     return `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
+}
+
+const WEATHER_CONDITIONS = {
+    0: "Clear",
+    1: "Mostly clear",
+    2: "Partly cloudy",
+    3: "Overcast",
+    45: "Fog",
+    48: "Rime fog",
+    51: "Light drizzle",
+    53: "Drizzle",
+    55: "Heavy drizzle",
+    56: "Freezing drizzle",
+    57: "Heavy freezing drizzle",
+    61: "Light rain",
+    63: "Rain",
+    65: "Heavy rain",
+    66: "Freezing rain",
+    67: "Heavy freezing rain",
+    71: "Light snow",
+    73: "Snow",
+    75: "Heavy snow",
+    77: "Snow grains",
+    80: "Light rain showers",
+    81: "Rain showers",
+    82: "Heavy rain showers",
+    85: "Light snow showers",
+    86: "Heavy snow showers",
+    95: "Thunderstorm",
+    96: "Thunderstorm with hail",
+    99: "Heavy thunderstorm with hail",
+};
+
+const HEAVY_RAIN_CODES = new Set([63, 65, 67, 81, 82, 95, 96, 99]);
+const SEVERE_RAIN_CODES = new Set([65, 67, 82, 95, 96, 99]);
+
+export const DEFAULT_ALERT_THRESHOLDS = Object.freeze({
+    hotC: 30,
+    severeHotC: 35,
+    coldC: 0,
+    severeColdC: -10,
+    rainProbability: 70,
+    severeRainProbability: 85,
+});
+
+export function weatherConditionLabel(code) {
+    return Number.isInteger(code)
+        ? WEATHER_CONDITIONS[code] || "Conditions unavailable"
+        : "Unavailable";
+}
+
+export function normalizeTemperatureUnit(unit) {
+    return unit === "F" ? "F" : "C";
+}
+
+export function normalizeWindUnit(unit) {
+    return unit === "mph" ? "mph" : "kmh";
+}
+
+export function temperatureUnitSymbol(unit = "C") {
+    return normalizeTemperatureUnit(unit) === "F" ? "°F" : "°C";
+}
+
+export function windUnitLabel(unit = "kmh") {
+    return normalizeWindUnit(unit) === "mph" ? "mph" : "km/h";
+}
+
+export function convertTemperature(celsius, unit = "C") {
+    if (!Number.isFinite(celsius)) {
+        return NaN;
+    }
+    return normalizeTemperatureUnit(unit) === "F"
+        ? (celsius * 9) / 5 + 32
+        : celsius;
+}
+
+export function convertTemperatureDelta(deltaC, unit = "C") {
+    if (!Number.isFinite(deltaC)) {
+        return NaN;
+    }
+    return normalizeTemperatureUnit(unit) === "F" ? (deltaC * 9) / 5 : deltaC;
+}
+
+export function convertWindSpeed(kmh, unit = "kmh") {
+    if (!Number.isFinite(kmh)) {
+        return NaN;
+    }
+    return normalizeWindUnit(unit) === "mph" ? kmh * 0.621371 : kmh;
+}
+
+export function formatTemperature(celsius, unit = "C", decimals = 1) {
+    const value = convertTemperature(celsius, unit);
+    if (!Number.isFinite(value)) {
+        return "—";
+    }
+    return `${value.toFixed(decimals)} ${temperatureUnitSymbol(unit)}`;
+}
+
+export function formatTemperatureDelta(
+    deltaC,
+    unit = "C",
+    decimals = 1,
+    includeSign = true,
+) {
+    const value = convertTemperatureDelta(deltaC, unit);
+    if (!Number.isFinite(value)) {
+        return "—";
+    }
+    const prefix = includeSign && value > 0 ? "+" : "";
+    return `${prefix}${value.toFixed(decimals)} ${temperatureUnitSymbol(unit)}`;
+}
+
+export function formatWindSpeed(kmh, unit = "kmh", decimals = 0) {
+    const value = convertWindSpeed(kmh, unit);
+    if (!Number.isFinite(value)) {
+        return "Unavailable";
+    }
+    return `${value.toFixed(decimals)} ${windUnitLabel(unit)}`;
+}
+
+function groupAlertPeriods(matches, type) {
+    if (matches.length === 0) {
+        return [];
+    }
+    const sorted = matches
+        .slice()
+        .sort((left, right) => left.timestamp - right.timestamp);
+    const periods = [];
+    let current = null;
+
+    for (const match of sorted) {
+        if (!current || match.timestamp - current.endTimestamp > HOUR_MS * 1.5) {
+            if (current) {
+                periods.push(current);
+            }
+            current = {
+                type,
+                severity: match.severity,
+                startTimestamp: match.timestamp,
+                endTimestamp: match.timestamp,
+                hourCount: 1,
+                peakTemperatureC: match.temperatureC,
+                peakTimestamp: match.timestamp,
+                peakRainProbability: match.precipitationProbability ?? null,
+                peakWeatherCode: match.weatherCode ?? null,
+            };
+            continue;
+        }
+        current.endTimestamp = match.timestamp;
+        current.hourCount += 1;
+        if (match.severity === "high") {
+            current.severity = "high";
+        }
+        if (
+            (type === "hot" && match.temperatureC > current.peakTemperatureC) ||
+            (type === "cold" && match.temperatureC < current.peakTemperatureC)
+        ) {
+            current.peakTemperatureC = match.temperatureC;
+            current.peakTimestamp = match.timestamp;
+        } else if (type === "rain") {
+            const matchProb = match.precipitationProbability ?? -1;
+            const currentProb = current.peakRainProbability ?? -1;
+            if (matchProb > currentProb) {
+                current.peakRainProbability = match.precipitationProbability;
+                current.peakTimestamp = match.timestamp;
+                current.peakTemperatureC = match.temperatureC;
+            }
+            if (
+                Number.isInteger(match.weatherCode) &&
+                (!Number.isInteger(current.peakWeatherCode) ||
+                    match.weatherCode > current.peakWeatherCode)
+            ) {
+                current.peakWeatherCode = match.weatherCode;
+            }
+        }
+    }
+    if (current) {
+        periods.push(current);
+    }
+    return periods;
+}
+
+export function detectForecastAlerts(forecast, thresholds = DEFAULT_ALERT_THRESHOLDS) {
+    if (!Array.isArray(forecast) || forecast.length === 0) {
+        return [];
+    }
+    const config = { ...DEFAULT_ALERT_THRESHOLDS, ...thresholds };
+    const hotMatches = [];
+    const coldMatches = [];
+    const rainMatches = [];
+
+    for (const item of forecast) {
+        if (!item || !Number.isFinite(item.timestamp)) {
+            continue;
+        }
+        if (Number.isFinite(item.temperatureC)) {
+            if (item.temperatureC >= config.hotC) {
+                hotMatches.push({
+                    ...item,
+                    severity:
+                        item.temperatureC >= config.severeHotC ? "high" : "warning",
+                });
+            }
+            if (item.temperatureC <= config.coldC) {
+                coldMatches.push({
+                    ...item,
+                    severity:
+                        item.temperatureC <= config.severeColdC ? "high" : "warning",
+                });
+            }
+        }
+        const hasHighRainChance =
+            Number.isFinite(item.precipitationProbability) &&
+            item.precipitationProbability >= config.rainProbability;
+        const hasHeavyRainCode =
+            Number.isInteger(item.weatherCode) &&
+            HEAVY_RAIN_CODES.has(item.weatherCode);
+        if (hasHighRainChance || hasHeavyRainCode) {
+            const isSevere =
+                (Number.isFinite(item.precipitationProbability) &&
+                    item.precipitationProbability >= config.severeRainProbability) ||
+                (Number.isInteger(item.weatherCode) &&
+                    SEVERE_RAIN_CODES.has(item.weatherCode));
+            rainMatches.push({
+                ...item,
+                severity: isSevere ? "high" : "warning",
+            });
+        }
+    }
+
+    return [
+        ...groupAlertPeriods(hotMatches, "hot"),
+        ...groupAlertPeriods(coldMatches, "cold"),
+        ...groupAlertPeriods(rainMatches, "rain"),
+    ].sort((left, right) => left.startTimestamp - right.startTimestamp);
+}
+
+export function compareForecasts(liveForecast, modelForecast) {
+    if (!Array.isArray(liveForecast) || !Array.isArray(modelForecast)) {
+        return {
+            count: 0,
+            points: [],
+            meanDifferenceC: null,
+            meanAbsoluteDifferenceC: null,
+            maxAbsDifference: null,
+            withinThresholdCount: 0,
+            agreementPercent: 0,
+            liveTrendC: null,
+            modelTrendC: null,
+        };
+    }
+
+    const modelByTimestamp = new Map();
+    for (const item of modelForecast) {
+        if (item && Number.isFinite(item.timestamp) && Number.isFinite(item.temperatureC)) {
+            modelByTimestamp.set(item.timestamp, item);
+        }
+    }
+
+    const points = [];
+    for (const live of liveForecast) {
+        if (!live || !Number.isFinite(live.timestamp) || !Number.isFinite(live.temperatureC)) {
+            continue;
+        }
+        const model = modelByTimestamp.get(live.timestamp);
+        if (!model) {
+            continue;
+        }
+        const differenceC = model.temperatureC - live.temperatureC;
+        points.push({
+            timestamp: live.timestamp,
+            liveC: live.temperatureC,
+            modelC: model.temperatureC,
+            differenceC,
+            absDifferenceC: Math.abs(differenceC),
+            precipitationProbability: live.precipitationProbability ?? null,
+            weatherCode: live.weatherCode ?? null,
+            windSpeedKmh: live.windSpeedKmh ?? null,
+            relativeHumidity: live.relativeHumidity ?? null,
+        });
+    }
+
+    points.sort((left, right) => left.timestamp - right.timestamp);
+    if (points.length === 0) {
+        return {
+            count: 0,
+            points: [],
+            meanDifferenceC: null,
+            meanAbsoluteDifferenceC: null,
+            maxAbsDifference: null,
+            withinThresholdCount: 0,
+            agreementPercent: 0,
+            liveTrendC: null,
+            modelTrendC: null,
+        };
+    }
+
+    const sumDiff = points.reduce((sum, point) => sum + point.differenceC, 0);
+    const sumAbs = points.reduce((sum, point) => sum + point.absDifferenceC, 0);
+    const maxAbsDifference = points.reduce(
+        (best, point) =>
+            point.absDifferenceC > best.absDifferenceC ? point : best,
+        points[0],
+    );
+    const withinThresholdCount = points.filter(
+        (point) => point.absDifferenceC <= 1.5,
+    ).length;
+
+    return {
+        count: points.length,
+        points,
+        meanDifferenceC: sumDiff / points.length,
+        meanAbsoluteDifferenceC: sumAbs / points.length,
+        maxAbsDifference,
+        withinThresholdCount,
+        agreementPercent: (withinThresholdCount / points.length) * 100,
+        liveTrendC: points[points.length - 1].liveC - points[0].liveC,
+        modelTrendC: points[points.length - 1].modelC - points[0].modelC,
+    };
+}
+
+export function buildComparisonSummary(comparison, tempUnit = "C", formatTime = null) {
+    if (!comparison || comparison.count === 0) {
+        return [
+            "Load a live Open-Meteo forecast with at least 48 recent hourly observations to compare it against the local baseline.",
+        ];
+    }
+
+    const bias = comparison.meanDifferenceC;
+    const mad = comparison.meanAbsoluteDifferenceC;
+    const max = comparison.maxAbsDifference;
+    const timeLabel = formatTime
+        ? formatTime(max.timestamp)
+        : new Date(max.timestamp).toISOString();
+
+    let biasSentence;
+    if (Math.abs(bias) < 0.3) {
+        biasSentence = `Across ${comparison.count} matching hours, the local model tracks Open-Meteo closely with minimal average bias (${formatTemperatureDelta(bias, tempUnit, 2, true)}) and a mean absolute difference of ${formatTemperatureDelta(mad, tempUnit, 2, false)}.`;
+    } else if (bias > 0) {
+        biasSentence = `Across ${comparison.count} matching hours, the local model runs ${formatTemperatureDelta(bias, tempUnit, 2, false)} warmer on average than Open-Meteo (mean absolute difference ${formatTemperatureDelta(mad, tempUnit, 2, false)}).`;
+    } else {
+        biasSentence = `Across ${comparison.count} matching hours, the local model runs ${formatTemperatureDelta(Math.abs(bias), tempUnit, 2, false)} cooler on average than Open-Meteo (mean absolute difference ${formatTemperatureDelta(mad, tempUnit, 2, false)}).`;
+    }
+
+    const peakDirection = max.differenceC >= 0 ? "higher" : "lower";
+    let driverHint = "";
+    if (
+        Number.isFinite(max.precipitationProbability) &&
+        max.precipitationProbability >= 50
+    ) {
+        driverHint = ` That gap coincides with a ${Math.round(max.precipitationProbability)}% rain chance (${weatherConditionLabel(max.weatherCode).toLowerCase()}), which atmospheric models account for via cloud cover and fronts.`;
+    } else if (
+        Math.abs(comparison.liveTrendC - comparison.modelTrendC) >= 2
+    ) {
+        driverHint = ` Over the window, Open-Meteo shifts by ${formatTemperatureDelta(comparison.liveTrendC, tempUnit, 1, true)} while the local trend shifts by ${formatTemperatureDelta(comparison.modelTrendC, tempUnit, 1, true)}.`;
+    }
+
+    const peakSentence = `The largest gap is ${formatTemperatureDelta(max.absDifferenceC, tempUnit, 2, false)} at ${timeLabel}, where the local model predicts ${formatTemperature(max.modelC, tempUnit, 1)} (${peakDirection}) vs. ${formatTemperature(max.liveC, tempUnit, 1)} from Open-Meteo.${driverHint}`;
+
+    const methodSentence =
+        "Why they differ: Open-Meteo blends numerical weather prediction (atmospheric pressure, fronts, wind advection, and cloud cover), whereas the local model fits a 72-hour linear trend plus hour-of-day temperature seasonality from past observations alone.";
+
+    return [biasSentence, peakSentence, methodSentence];
 }

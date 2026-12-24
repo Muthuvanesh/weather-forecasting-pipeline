@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <title>Weather Core JavaScript Tests</title>
+        <style>
+            body { font-family: system-ui, sans-serif; margin: 2rem; color: #172b4d; }
+            .pass { color: #065f46; }
+            .fail { color: #991b1b; font-weight: 700; }
+        </style>
+    </head>
+    <body>
+        <h1>Weather Core JavaScript Test Results</h1>
+        <p id="summary" data-status="running">Running…</p>
+        <ul id="results"></ul>
+        <script type="module">
+            import { runTests } from "./weather-core.test.mjs";
+            const summary = document.getElementById("summary");
+            const list = document.getElementById("results");
+            try {
+                const report = runTests();
+                summary.dataset.status = report.failed === 0 ? "passed" : "failed";
+                summary.textContent = `${report.passed}/${report.total} passed, ${report.failed} failed`;
+                for (const item of report.results) {
+                    const li = document.createElement("li");
+                    li.className = item.passed ? "pass" : "fail";
+                    li.textContent = item.passed
+                        ? `PASS: ${item.name}`
+                        : `FAIL: ${item.name} -> ${item.error}`;
+                    list.append(li);
+                }
+            } catch (error) {
+                summary.dataset.status = "error";
+                summary.textContent = `Runner error: ${error.message}`;
+            }
+        </script>
+    </body>
+</html>
